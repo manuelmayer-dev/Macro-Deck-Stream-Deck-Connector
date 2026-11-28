@@ -40,8 +40,17 @@ public static class StreamDeckLayouts
 			Capabilities: new LayoutCapabilities { Visuals = Visuals(model) });
 	}
 
-	private static LayoutKeyImageFormat Format(string encoding, StreamDeckModel model) =>
-		new() { Encoding = encoding, Rotation = model.RotationDegrees, MirrorHorizontal = model.MirrorHorizontal };
+	/// <summary>The radius in pixels that rounds one key picture: a sixth of its side.</summary>
+	public static int KeyCornerRadius(StreamDeckModel model) => (int)Math.Round(model.KeyPixelSize / 6d);
+
+	private static LayoutKeyImageFormat Format(string encoding, StreamDeckModel model) => new()
+	{
+		Encoding = encoding,
+		Rotation = model.RotationDegrees,
+		MirrorHorizontal = model.MirrorHorizontal,
+		// Fixed, so the keys look the same whatever radius the profile holds.
+		CornerRadius = KeyCornerRadius(model),
+	};
 
 	private static LayoutVisualCapabilities Visuals(StreamDeckModel model) => new()
 	{
@@ -52,8 +61,8 @@ public static class StreamDeckLayouts
 		TextLabels = model.HasKeyImages,
 		Transparency = model.HasKeyImages,
 		WidgetSpacing = false,
-		// The profile's corner radius rounds each key picture and its border.
-		CornerRadius = model.HasKeyImages,
+		// The layout's fixed key radius replaces the profile's.
+		CornerRadius = false,
 		CustomFolderViews = false,
 		ScreenSavers = false,
 	};

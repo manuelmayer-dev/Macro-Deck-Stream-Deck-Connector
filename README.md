@@ -12,7 +12,8 @@ endorsed by Elgato or Corsair, and it does not use or need the Elgato Stream Dec
 - Every attached Stream Deck shows up in Macro Deck's device settings, where it gets a name and a
   startup profile. Unplugging and replugging keeps it the same device.
 - Keys show what the profile holds: icons, animated icons, labels, borders, background colours,
-  clocks, weather, music and any other widget Macro Deck can draw.
+  clocks, weather, music and any other widget Macro Deck can draw. Every key is slightly rounded, by
+  a fixed amount that the profile's corner radius does not change.
 - A key press runs the widget's actions. Short press, long press and double tap are recognised by
   Macro Deck from the press and the release.
 - A Slider moves one step further on every press and wraps back to the start at the top.
@@ -26,9 +27,7 @@ are not supported.
 
 ## Requirements
 
-- A Macro Deck 3 version that renders device key images. That support is not in a published release
-  yet (Macro Deck pull requests 1873, 1874 and 1877). On an older Macro Deck the keys work but the
-  displays stay dark, and the plugin reports that as an issue on its integration page.
+- Macro Deck 3.1.0-beta.5 or newer.
 - Windows x64, macOS arm64 or Linux x64.
 - The Elgato Stream Deck software must not be running while Macro Deck uses the device. Both
   programs would draw on the same keys.

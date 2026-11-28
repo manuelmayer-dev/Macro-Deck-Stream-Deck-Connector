@@ -145,13 +145,13 @@ public sealed class LayoutTests
 			Assert.That((grid.Rows, grid.Columns), Is.EqualTo((3, 5)));
 			Assert.That(grid.RowsLocked && grid.ColumnsLocked, Is.True);
 			Assert.That(grid.KeySize, Is.EqualTo(new LayoutKeySize(72, 72)));
-			Assert.That(grid.KeyImages, Is.EqualTo(new LayoutKeyImageFormat { Encoding = KeyImageEncodings.Jpeg, Rotation = 180 }));
+			Assert.That(grid.KeyImages, Is.EqualTo(new LayoutKeyImageFormat { Encoding = KeyImageEncodings.Jpeg, Rotation = 180, CornerRadius = 12 }));
 			Assert.That((grid.MaxWidgetColumns, grid.MaxWidgetRows), Is.EqualTo(((int?)1, (int?)1)));
 			Assert.That(visuals.AnimatedIcons && visuals.Borders, Is.True);
 			Assert.That(visuals.ScreenSavers, Is.False);
 			Assert.That(visuals.CustomFolderViews, Is.False);
 			Assert.That(visuals.WidgetSpacing, Is.False);
-			Assert.That(visuals.CornerRadius, Is.True);
+			Assert.That(visuals.CornerRadius, Is.False);
 		});
 	}
 
@@ -182,6 +182,18 @@ public sealed class LayoutTests
 		var format = StreamDeckLayouts.KeyImageFormat(mini)!;
 
 		Assert.That((format.Encoding, format.Rotation, format.MirrorHorizontal), Is.EqualTo((KeyImageEncodings.Bmp, 270, true)));
+	}
+
+	[Test]
+	public void Every_key_picture_is_rounded_by_a_sixth_of_its_side()
+	{
+		var radii = StreamDeckModels.All
+			.Where(model => model.HasKeyImages)
+			.Select(model => (model.KeyPixelSize, StreamDeckLayouts.KeyImageFormat(model)!.CornerRadius))
+			.Distinct()
+			.OrderBy(pair => pair.KeyPixelSize);
+
+		Assert.That(radii, Is.EqualTo(new (int, int?)[] { (72, 12), (80, 13), (96, 16), (112, 19), (120, 20), (160, 27) }));
 	}
 }
 
