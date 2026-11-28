@@ -49,7 +49,10 @@ Rules specific to this plugin:
 - New third-party packages need the owner's explicit approval. HidSharp 2.6.4 is the only one.
 - `THIRD-PARTY-NOTICES` is generated from the published output; regenerate it after a dependency
   change instead of editing it.
-- The Macro Deck SDK is pinned to the first release with host-rendered key images
+- Every key picture is rounded by a fixed radius, a sixth of its side
+  (`StreamDeckLayouts.KeyCornerRadius`). The profile's corner radius does not apply, so the visual
+  capability `CornerRadius` stays false.
+- The Macro Deck SDK is pinned to the first release with a fixed key corner radius
   (`MacroDeckSdkVersion` in `Directory.Packages.props`). The CLI version in both workflows and
   `compatibility.macroDeck` in `manifest.json` follow it; change all of them in one change.
 
