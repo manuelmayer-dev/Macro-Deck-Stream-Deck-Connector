@@ -35,6 +35,8 @@ public sealed class PluginIntegration : IPluginIntegration, ILayoutProvider, IDe
 	private readonly ConcurrentDictionary<string, StreamDeckDevice> _registered = new(StringComparer.Ordinal);
 	private readonly SemaphoreSlim _registrationGate = new(1, 1);
 	private readonly object _startGate = new();
+	private readonly object _sessionGate = new();
+	private readonly Dictionary<string, IDeviceSession> _waitingSessions = new(StringComparer.Ordinal);
 	private Task? _started;
 	private volatile ILayoutProviderContext? _layouts;
 	private volatile IDeviceProviderContext? _devices;
@@ -113,20 +115,30 @@ public sealed class PluginIntegration : IPluginIntegration, ILayoutProvider, IDe
 
 	public Task OnSessionOpenedAsync(IDeviceSession session, CancellationToken cancellationToken = default)
 	{
-		if (!_bridges.TryGetValue(session.ProviderDeviceId, out var bridge))
+		DeviceBridge? bridge;
+		lock (_sessionGate)
 		{
-			_logger.Warning("Macro Deck opened a session for a device this plugin does not know.");
+			if (!_bridges.TryGetValue(session.ProviderDeviceId, out bridge))
+			{
+				// Macro Deck opens the session of every device it remembers as soon as the plugin connects,
+				// plugged in or not, and does not open it again when the device registers later.
+				if (_waitingSessions.Remove(session.ProviderDeviceId, out var replaced))
+				{
+					replaced.Closed -= OnWaitingSessionClosed;
+				}
+
+				_waitingSessions[session.ProviderDeviceId] = session;
+				session.Closed += OnWaitingSessionClosed;
+			}
+		}
+
+		if (bridge is null)
+		{
+			_logger.Debug("Macro Deck opened a session for a device that is not attached. It is kept until the device is plugged in.");
 			return Task.CompletedTask;
 		}
 
-		if (bridge.Model.HasKeyImages && session.KeyImageFormat is null)
-		{
-			_logger.Warning(
-				"Macro Deck sends no key pictures for {Model:l}. This plugin needs a Macro Deck version that renders key images, so the keys stay dark.",
-				bridge.Model.Name);
-		}
-
-		bridge.OpenSession(session);
+		OpenSession(bridge, session);
 		return Task.CompletedTask;
 	}
 
@@ -224,6 +236,16 @@ public sealed class PluginIntegration : IPluginIntegration, ILayoutProvider, IDe
 	{
 		_manager.DeviceConnected -= OnDeviceConnected;
 		_manager.DeviceDisconnected -= OnDeviceDisconnected;
+		lock (_sessionGate)
+		{
+			foreach (var session in _waitingSessions.Values)
+			{
+				session.Closed -= OnWaitingSessionClosed;
+			}
+
+			_waitingSessions.Clear();
+		}
+
 		foreach (var bridge in _bridges.Values)
 		{
 			await bridge.DisposeAsync().ConfigureAwait(false);
@@ -258,6 +280,13 @@ public sealed class PluginIntegration : IPluginIntegration, ILayoutProvider, IDe
 		text.AppendLine();
 		text.AppendLine(CultureInfo.InvariantCulture, $"HID access: {_hidFailure ?? "working"}");
 		text.AppendLine(CultureInfo.InvariantCulture, $"Devices known to this run: {_bridges.Count}, with an open Macro Deck session: {_bridges.Values.Count(bridge => bridge.HasSession)}");
+		int waitingSessions;
+		lock (_sessionGate)
+		{
+			waitingSessions = _waitingSessions.Count;
+		}
+
+		text.AppendLine(CultureInfo.InvariantCulture, $"Macro Deck sessions waiting for a device that is not attached: {waitingSessions}");
 		foreach (var bridge in _bridges.Values)
 		{
 			var pictures = bridge.HostSendsNoPictures ? "host sends no key pictures" : "key pictures from host";
@@ -298,9 +327,54 @@ public sealed class PluginIntegration : IPluginIntegration, ILayoutProvider, IDe
 		}
 	}
 
+	private void OpenSession(DeviceBridge bridge, IDeviceSession session)
+	{
+		if (bridge.Model.HasKeyImages && session.KeyImageFormat is null)
+		{
+			_logger.Warning(
+				"Macro Deck sends no key pictures for {Model:l}. This plugin needs a Macro Deck version that renders key images, so the keys stay dark.",
+				bridge.Model.Name);
+		}
+
+		bridge.OpenSession(session);
+	}
+
+	private void OnWaitingSessionClosed(object? sender, DeviceSessionClosedEventArgs e)
+	{
+		if (sender is not IDeviceSession session)
+		{
+			return;
+		}
+
+		session.Closed -= OnWaitingSessionClosed;
+		lock (_sessionGate)
+		{
+			if (_waitingSessions.TryGetValue(session.ProviderDeviceId, out var waiting) && ReferenceEquals(waiting, session))
+			{
+				_waitingSessions.Remove(session.ProviderDeviceId);
+			}
+		}
+	}
+
 	private void OnDeviceConnected(StreamDeckDevice device)
 	{
-		BridgeFor(device).AttachDevice(device);
+		DeviceBridge bridge;
+		IDeviceSession? waiting;
+		lock (_sessionGate)
+		{
+			bridge = BridgeFor(device);
+			if (_waitingSessions.Remove(device.SerialNumber, out waiting))
+			{
+				waiting.Closed -= OnWaitingSessionClosed;
+			}
+		}
+
+		bridge.AttachDevice(device);
+		if (waiting is not null)
+		{
+			OpenSession(bridge, waiting);
+		}
+
 		if (!device.IsHardwareVerified)
 		{
 			_logger.Information(
