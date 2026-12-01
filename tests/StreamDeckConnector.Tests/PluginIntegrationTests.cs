@@ -234,6 +234,22 @@ public sealed class DeviceProviderTests
 	}
 
 	[Test]
+	public async Task A_session_opened_before_the_deck_is_plugged_in_paints_it_once_it_arrives()
+	{
+		await using var fixture = await Fixture.CreateAsync();
+		await fixture.StartProvidersAsync();
+		var session = fixture.NewSession(_mk2Format);
+		Fixture.SeedAllKeys(session, rows: 3, columns: 5, revision: 1);
+		await fixture.Integration.OnSessionOpenedAsync(session);
+
+		fixture.Source.Plug(Fixture.Mk2());
+		fixture.Source.RaiseChanged();
+		await Fixture.EventuallyAsync(() => fixture.Source.Connections.ContainsKey("mk2") && fixture.PaintedKeys("mk2").Count == 15);
+
+		Assert.That(fixture.Integration.DescribeDiagnostics(), Does.Contain("with an open Macro Deck session: 1"));
+	}
+
+	[Test]
 	public async Task Only_keys_macro_deck_did_not_push_are_fetched()
 	{
 		await using var fixture = await Fixture.CreateAsync(Fixture.Mk2());
