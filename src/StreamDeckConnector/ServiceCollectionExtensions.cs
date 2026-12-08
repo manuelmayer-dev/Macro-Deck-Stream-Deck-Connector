@@ -14,6 +14,8 @@ public static class ServiceCollectionExtensions
 		services.TryAddSingleton(TimeProvider.System);
 		services.TryAddSingleton<IHidDeviceSource>(_ => new HidSharpDeviceSource([StreamDeckModels.VendorId, StreamDeckModels.CorsairVendorId]));
 		services.TryAddSingleton<StreamDeckDiagnosticsOptions>();
+		// A factory: the container would otherwise pick the constructor that takes the names and pass none.
+		services.TryAddSingleton<IElgatoApp>(_ => new ElgatoApp());
 		services.TryAddSingleton(provider => new StreamDeckDeviceManager(
 			provider.GetRequiredService<IHidDeviceSource>(),
 			provider.GetRequiredService<TimeProvider>(),

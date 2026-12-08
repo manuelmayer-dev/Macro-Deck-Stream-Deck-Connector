@@ -22,6 +22,7 @@ src/StreamDeckConnector/
   StreamDeckLayouts.cs            the fixed layout of each catalogue model; only attached models are registered
   DeviceBridge.cs                 joins one physical device to its host session
   HostCalls.cs                    repeats a host call the host refused for its call limit
+  ElgatoApp.cs                    tells whether the official Elgato Stream Deck app runs (by process name only)
   Actions/                        Set brightness, Write diagnostics
   Devices/                        USB transport: model catalogue, protocols, device, manager, diagnostics
   Hid/                            HID seam (IHidConnection, IHidDeviceSource); HidSharp types live only in HidSharpDeviceSource
@@ -52,9 +53,23 @@ Rules specific to this plugin:
 - Every key picture is rounded by a fixed radius, a sixth of its side
   (`StreamDeckLayouts.KeyCornerRadius`). The profile's corner radius does not apply, so the visual
   capability `CornerRadius` stays false.
-- The Macro Deck SDK is pinned to the first release with a fixed key corner radius
+- The Macro Deck SDK is pinned to 3.1.0, the first stable release with host-rendered key images
   (`MacroDeckSdkVersion` in `Directory.Packages.props`). The CLI version in both workflows and
   `compatibility.macroDeck` in `manifest.json` follow it; change all of them in one change.
+- A deck with displays is never registered without its layout. Macro Deck decides from the layout it
+  stored for a device whether a session gets key pictures and which starter profile the device gets
+  on its first registration, and neither is corrected later. A refused layout or device registration
+  is repeated with a growing pause (`PluginIntegration.RegisterAsync`); a layout failure in
+  `InitializeAsync` must not escape, or the SDK skips the device provider.
+- A session that opens without key pictures for a model with displays makes the plugin withdraw and
+  register the deck once more, so Macro Deck opens a session with pictures. Only a session that is
+  still dark after that is an issue.
+- A device that fails while it stays enumerated raises no change notification, so the manager looks
+  for it again on its own (`StreamDeckDeviceManager.UpdateRetryTimer`).
+- While a deck is attached and the Elgato Stream Deck app runs, the `elgato-app-running` issue replaces
+  the generic open failure. The check runs only when Macro Deck asks for issues and compares process
+  names, nothing else. Its action reopens the decks and paints every key again, because on Windows
+  both programs can open a deck and the Elgato app leaves its own pictures behind.
 
 Authoritative upstream documentation, in the
 [Macro Deck 3 repository](https://github.com/Macro-Deck-App/Macro-Deck-3/tree/main/docs/plugin-development):

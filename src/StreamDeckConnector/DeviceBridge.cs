@@ -14,6 +14,7 @@ public sealed class DeviceBridge : IAsyncDisposable
 {
 	private const int PressAttempts = 6;
 	private const int ReleaseAttempts = 50;
+	private const int FetchPasses = 3;
 	private static readonly TimeSpan _interactionRetryDelay = TimeSpan.FromMilliseconds(100);
 
 	private readonly ILogger _logger;
@@ -54,6 +55,17 @@ public sealed class DeviceBridge : IAsyncDisposable
 			lock (_gate)
 			{
 				return _session is not null;
+			}
+		}
+	}
+
+	public IDeviceSession? Session
+	{
+		get
+		{
+			lock (_gate)
+			{
+				return _session;
 			}
 		}
 	}
@@ -126,31 +138,56 @@ public sealed class DeviceBridge : IAsyncDisposable
 		}
 	}
 
-	public async Task ShowLogoAsync(CancellationToken cancellationToken)
+	/// <summary>
+	/// Shows the device's logo. With <paramref name="onlyWithoutSession"/> nothing happens while a session is
+	/// open, so a session that replaced the closed one keeps the pictures it already painted.
+	/// </summary>
+	public async Task ShowLogoAsync(bool onlyWithoutSession, CancellationToken cancellationToken)
 	{
-		StreamDeckDevice? device;
+		Task logo;
 		lock (_gate)
 		{
-			device = _device;
-			if (device is not null)
+			if (_device is null || !Model.HasKeyImages || (onlyWithoutSession && _session is not null))
 			{
-				_appliedRevisions = new long[Model.KeyCount];
+				return;
 			}
-		}
 
-		if (device is null || !Model.HasKeyImages)
-		{
-			return;
+			// Queued under the lock: a picture applied afterwards is then written after the logo, not before it.
+			_appliedRevisions = new long[Model.KeyCount];
+			logo = _device.ShowLogoAsync(cancellationToken);
 		}
 
 		try
 		{
-			await device.ShowLogoAsync(cancellationToken).ConfigureAwait(false);
+			await logo.ConfigureAwait(false);
 		}
 		catch (Exception ex) when (ex is not OutOfMemoryException)
 		{
 			_logger.Debug("Could not show the logo on {Model:l}: {Error:l}", Model.Name, ex.Message);
 		}
+	}
+
+	/// <summary>
+	/// Paints every key again from Macro Deck, for when another program may have drawn on the deck
+	/// meanwhile. The keys show the logo until their pictures arrive.
+	/// </summary>
+	public async Task RepaintAsync(CancellationToken cancellationToken)
+	{
+		IDeviceSession? session;
+		StreamDeckDevice? device;
+		lock (_gate)
+		{
+			session = _session;
+			device = _device;
+		}
+
+		if (session is null || device is null || !Model.HasKeyImages)
+		{
+			return;
+		}
+
+		await ShowLogoAsync(onlyWithoutSession: false, cancellationToken).ConfigureAwait(false);
+		await FetchMissingAsync(session, device).ConfigureAwait(false);
 	}
 
 	public async ValueTask DisposeAsync()
@@ -201,7 +238,7 @@ public sealed class DeviceBridge : IAsyncDisposable
 			}
 		}
 
-		_ = ShowLogoAsync(CancellationToken.None);
+		_ = ShowLogoAsync(onlyWithoutSession: true, CancellationToken.None);
 	}
 
 	private void OnKeyImageChanged(object? sender, DeviceKeyImageChangedEventArgs e) => Apply(sender as IDeviceSession, e.Image);
@@ -215,22 +252,37 @@ public sealed class DeviceBridge : IAsyncDisposable
 
 		try
 		{
-			await Task.Delay(_fetchMissingAfter).ConfigureAwait(false);
-			for (var row = 0; row < Model.Rows; row++)
+			// A key Macro Deck had no picture for yet is asked again a little later, so no key stays dark
+			// because the first answer came before its first render.
+			for (var pass = 0; pass < FetchPasses; pass++)
 			{
-				for (var column = 0; column < Model.Columns; column++)
+				await Task.Delay(_fetchMissingAfter * (pass + 1)).ConfigureAwait(false);
+				var stillMissing = false;
+				for (var row = 0; row < Model.Rows; row++)
 				{
-					if (!IsMissing(session, device, (row * Model.Columns) + column))
+					for (var column = 0; column < Model.Columns; column++)
 					{
-						continue;
-					}
+						if (!IsMissing(session, device, (row * Model.Columns) + column))
+						{
+							continue;
+						}
 
-					var (cellRow, cellColumn) = (row, column);
-					var image = await HostCalls.RetryAsync(() => session.GetKeyImageAsync(cellRow, cellColumn)).ConfigureAwait(false);
-					if (image is not null)
-					{
-						Apply(session, image);
+						var (cellRow, cellColumn) = (row, column);
+						var image = await HostCalls.RetryAsync(() => session.GetKeyImageAsync(cellRow, cellColumn)).ConfigureAwait(false);
+						if (image is not null)
+						{
+							Apply(session, image);
+						}
+						else
+						{
+							stillMissing = true;
+						}
 					}
+				}
+
+				if (!stillMissing)
+				{
+					return;
 				}
 			}
 		}

@@ -227,6 +227,27 @@ public sealed class StreamDeckDeviceManagerTests
 	}
 
 	[Test]
+	public async Task A_device_that_fails_while_it_stays_plugged_in_is_reopened_without_a_change_notification()
+	{
+		var time = new FakeTimeProvider();
+		var source = new FakeHidDeviceSource();
+		source.Plug(Mk2("path-1"));
+		var (manager, log, _) = Create(source, time);
+		await using var _ = manager;
+		await manager.StartAsync();
+		var first = manager.Devices[0];
+
+		source.Connections["path-1"].FailRead(new IOException("the system slept"));
+		await log.WaitForAsync(2);
+		await WaitUntilAsync(() => time.HasActiveTimer);
+		time.Advance(TimeSpan.FromSeconds(1));
+
+		Assert.That(await log.WaitForAsync(1), Is.EqualTo((string[])["connected SN-1", "disconnected SN-1", "connected SN-1"]));
+		Assert.That(manager.Devices.Single(), Is.Not.SameAs(first));
+		await WaitUntilAsync(() => !time.HasActiveTimer);
+	}
+
+	[Test]
 	public async Task A_device_that_cannot_be_opened_is_retried_on_a_timer_until_it_opens()
 	{
 		var time = new FakeTimeProvider();

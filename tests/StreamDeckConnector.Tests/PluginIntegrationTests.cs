@@ -362,6 +362,53 @@ public sealed class DeviceProviderTests
 	}
 
 	[Test]
+	public async Task A_layout_macro_deck_refuses_at_first_still_reaches_the_deck_before_it_is_registered()
+	{
+		await using var fixture = await Fixture.CreateAsync(Fixture.Mk2());
+		var layouts = new FlakyLayoutContext(fixture.Layouts, failures: 2);
+
+		await fixture.StartProvidersAsync(layouts);
+		await Fixture.EventuallyAsync(() => fixture.Devices.Devices.ContainsKey("SN-1"));
+
+		Assert.Multiple(() =>
+		{
+			Assert.That(fixture.Devices.Devices["SN-1"].LayoutReference, Is.EqualTo("deck-0fd9-0080"));
+			Assert.That(fixture.Devices.Calls.Where(call => call.Kind == DeviceProviderCallKind.Register).Select(call => call.Device!.LayoutReference), Has.None.Null);
+			Assert.That(fixture.Devices.IsOnline("SN-1"), Is.True);
+		});
+	}
+
+	[Test]
+	public async Task A_device_registration_macro_deck_refuses_at_first_is_repeated_until_it_is_taken()
+	{
+		await using var fixture = await Fixture.CreateAsync(Fixture.Mk2());
+		var devices = new FlakyDeviceContext(fixture.Devices, failures: 3);
+
+		await fixture.StartProvidersAsync(devices: devices);
+		await Fixture.EventuallyAsync(() => fixture.Devices.Devices.ContainsKey("SN-1"));
+
+		Assert.That(devices.Attempts, Is.EqualTo(4));
+		Assert.That(fixture.Devices.Devices["SN-1"].LayoutReference, Is.EqualTo("deck-0fd9-0080"));
+	}
+
+	[Test]
+	public async Task A_key_macro_deck_had_no_picture_for_at_first_is_asked_for_again()
+	{
+		await using var fixture = await Fixture.CreateAsync(Fixture.Mk2());
+		await fixture.StartProvidersAsync();
+		var session = fixture.NewSession(_mk2Format);
+		Fixture.SeedAllKeys(session, rows: 3, columns: 5, revision: 1);
+		session.KeyImages.Remove((2, 4));
+
+		await fixture.Integration.OnSessionOpenedAsync(session);
+		await Fixture.EventuallyAsync(() => fixture.PaintedKeys("mk2").Count == 14);
+		session.KeyImages[(2, 4)] = Fixture.Picture(2, 4, revision: 1, fill: 0x42);
+		await Fixture.EventuallyAsync(() => fixture.PaintedKeys("mk2").Count == 15);
+
+		Assert.That(fixture.PaintedKeys("mk2")[^1], Is.EqualTo(14));
+	}
+
+	[Test]
 	public async Task The_provider_shutdown_shows_the_logo()
 	{
 		await using var fixture = await Fixture.CreateAsync(Fixture.Mk2());
@@ -479,15 +526,39 @@ public sealed class IssueTests
 	}
 
 	[Test]
-	public async Task A_host_that_sends_no_key_pictures_is_an_error_issue()
+	public async Task A_session_without_key_pictures_is_repaired_by_registering_the_deck_again()
+	{
+		await using var fixture = await Fixture.CreateAsync(Fixture.Mk2());
+		await fixture.StartProvidersAsync();
+
+		await fixture.Integration.OnSessionOpenedAsync(fixture.NewSession(null));
+		await Fixture.EventuallyAsync(() => fixture.RegistrationsOf("SN-1") == 2);
+
+		var calls = fixture.Devices.Calls.Where(call => call.DeviceId == "SN-1" && call.Kind != DeviceProviderCallKind.Presence).Select(call => call.Kind);
+		Assert.That(calls, Is.EqualTo((DeviceProviderCallKind[])[DeviceProviderCallKind.Register, DeviceProviderCallKind.Unregister, DeviceProviderCallKind.Register]));
+		Assert.That(fixture.Devices.Devices["SN-1"].LayoutReference, Is.EqualTo("deck-0fd9-0080"));
+		Assert.That(await fixture.Integration.GetIssuesAsync(), Is.Empty, "no issue while the deck is being repaired");
+	}
+
+	[Test]
+	public async Task A_deck_that_still_gets_no_key_pictures_after_the_repair_is_an_error_issue_and_is_not_repaired_again()
 	{
 		await using var fixture = await Fixture.CreateAsync(Fixture.Mk2());
 		await fixture.StartProvidersAsync();
 		await fixture.Integration.OnSessionOpenedAsync(fixture.NewSession(null));
+		await Fixture.EventuallyAsync(() => fixture.RegistrationsOf("SN-1") == 2);
 
+		await fixture.Integration.OnSessionOpenedAsync(fixture.NewSession(null));
 		var issues = await fixture.Integration.GetIssuesAsync();
+		var resolution = await fixture.Integration.ResolveIssueAsync("host-renders-no-key-images");
 
-		Assert.That(issues.Select(i => (i.Id, i.Severity)), Is.EqualTo(((string, IntegrationIssueSeverity)[])[("host-renders-no-key-images", IntegrationIssueSeverity.Error)]));
+		Assert.Multiple(() =>
+		{
+			Assert.That(issues.Select(i => (i.Id, i.Severity)), Is.EqualTo(((string, IntegrationIssueSeverity)[])[("host-renders-no-key-images", IntegrationIssueSeverity.Error)]));
+			Assert.That(issues.Single().HelpUrl, Is.EqualTo(new Uri("https://github.com/manuelmayer-dev/Macro-Deck-Stream-Deck-Connector/issues/new")));
+			Assert.That(resolution.Success, Is.True);
+			Assert.That(fixture.Devices.Calls.Count(call => call.Kind == DeviceProviderCallKind.Unregister), Is.EqualTo(1));
+		});
 	}
 
 	[Test]
@@ -535,15 +606,106 @@ public sealed class IssueTests
 	}
 
 	[Test]
+	public async Task A_deck_the_elgato_app_holds_names_the_app_instead_of_a_failed_open()
+	{
+		var source = new FakeHidDeviceSource { OpenFailure = _ => new IOException("exclusive access") };
+		source.Plug(Fixture.Mk2());
+		await using var fixture = await Fixture.CreateAsync(source);
+		fixture.ElgatoApp.Running = true;
+		await fixture.StartProvidersAsync();
+
+		var issue = (await fixture.Integration.GetIssuesAsync()).Single();
+
+		Assert.That((issue.Id, issue.Severity), Is.EqualTo(("elgato-app-running", IntegrationIssueSeverity.Warning)));
+	}
+
+	[Test]
+	public async Task The_elgato_app_is_no_issue_while_no_stream_deck_is_attached()
+	{
+		await using var fixture = await Fixture.CreateAsync();
+		fixture.ElgatoApp.Running = true;
+		await fixture.StartProvidersAsync();
+
+		Assert.That(await fixture.Integration.GetIssuesAsync(), Is.Empty);
+	}
+
+	[Test]
+	public async Task Trying_again_while_the_elgato_app_still_runs_fails_and_keeps_the_issue()
+	{
+		await using var fixture = await Fixture.CreateAsync(Fixture.Mk2());
+		fixture.ElgatoApp.Running = true;
+		await fixture.StartProvidersAsync();
+
+		var resolution = await fixture.Integration.ResolveIssueAsync("elgato-app-running");
+
+		Assert.That(resolution.Success, Is.False);
+		Assert.That((await fixture.Integration.GetIssuesAsync()).Select(issue => issue.Id), Is.EqualTo((string[])["elgato-app-running"]));
+	}
+
+	[Test]
+	public async Task Trying_again_after_the_elgato_app_quit_opens_the_deck_it_held()
+	{
+		var source = new FakeHidDeviceSource { OpenFailure = _ => new IOException("exclusive access") };
+		source.Plug(Fixture.Mk2());
+		await using var fixture = await Fixture.CreateAsync(source);
+		fixture.ElgatoApp.Running = true;
+		await fixture.StartProvidersAsync();
+
+		fixture.ElgatoApp.Running = false;
+		source.OpenFailure = null;
+		var resolution = await fixture.Integration.ResolveIssueAsync("elgato-app-running");
+
+		Assert.That(resolution.Success, Is.True);
+		await Fixture.EventuallyAsync(() => fixture.Devices.Devices.ContainsKey("SN-1"));
+		Assert.That(await fixture.Integration.GetIssuesAsync(), Is.Empty);
+	}
+
+	[Test]
+	public async Task Trying_again_after_the_elgato_app_quit_paints_every_key_of_a_shared_deck_again()
+	{
+		await using var fixture = await Fixture.CreateAsync(Fixture.Mk2());
+		fixture.ElgatoApp.Running = true;
+		await fixture.StartProvidersAsync();
+		var session = fixture.NewSession(new LayoutKeyImageFormat { Encoding = KeyImageEncodings.Jpeg, Rotation = 180 });
+		Fixture.SeedAllKeys(session, rows: 3, columns: 5, revision: 1);
+		await fixture.Integration.OnSessionOpenedAsync(session);
+		await Fixture.EventuallyAsync(() => fixture.PaintedKeys("mk2").Count == 15);
+
+		fixture.ElgatoApp.Running = false;
+		var resolution = await fixture.Integration.ResolveIssueAsync("elgato-app-running");
+
+		Assert.That(resolution.Success, Is.True);
+		await Fixture.EventuallyAsync(() => fixture.PaintedKeys("mk2").Count == 30);
+		Assert.That(fixture.PaintedKeys("mk2").Skip(15).Order(), Is.EqualTo(Enumerable.Range(0, 15)));
+	}
+
+	[Test]
 	public async Task An_unknown_issue_id_is_not_resolved()
 	{
 		await using var fixture = await Fixture.CreateAsync();
 
-		Assert.That((await fixture.Integration.ResolveIssueAsync("host-renders-no-key-images")).Success, Is.False);
+		Assert.That((await fixture.Integration.ResolveIssueAsync("no-such-issue")).Success, Is.False);
 	}
 }
 
 [TestFixture]
+public sealed class ElgatoAppTests
+{
+	[Test]
+	public void A_running_process_with_one_of_the_names_counts_as_the_elgato_app()
+	{
+		using var self = System.Diagnostics.Process.GetCurrentProcess();
+
+		Assert.That(new ElgatoApp(["no-such-process-name", self.ProcessName]).IsRunning(), Is.True);
+	}
+
+	[Test]
+	public void No_running_process_with_the_names_means_the_elgato_app_is_not_running()
+	{
+		Assert.That(new ElgatoApp(["no-such-process-name"]).IsRunning(), Is.False);
+	}
+}
+
 public sealed class LocalizationTests
 {
 	[Test]
@@ -574,10 +736,12 @@ internal sealed class Fixture : IAsyncDisposable
 		Sink = sink;
 		var options = new StreamDeckDiagnosticsOptions();
 		_manager = new StreamDeckDeviceManager(source, new FakeTimeProvider(), logger, options);
-		Integration = new PluginIntegration(logger, _manager, options);
+		Integration = new PluginIntegration(logger, _manager, options, ElgatoApp, TimeSpan.FromMilliseconds(10));
 	}
 
 	public FakeHidDeviceSource Source { get; }
+
+	public FakeElgatoApp ElgatoApp { get; } = new();
 
 	public CollectingSink Sink { get; }
 
@@ -663,11 +827,11 @@ internal sealed class Fixture : IAsyncDisposable
 		}
 	}
 
-	public async Task StartProvidersAsync()
+	public async Task StartProvidersAsync(ILayoutProviderContext? layouts = null, IDeviceProviderContext? devices = null)
 	{
 		await Integration.InitializeAsync(new FakeIntegrationContext());
-		await Integration.InitializeAsync(Layouts);
-		await Integration.InitializeAsync(Devices);
+		await Integration.InitializeAsync(layouts ?? Layouts);
+		await Integration.InitializeAsync(devices ?? Devices);
 	}
 
 	public FakeDeviceSession NewSession(LayoutKeyImageFormat? format) =>
@@ -685,6 +849,9 @@ internal sealed class Fixture : IAsyncDisposable
 
 	public FakeHidConnection Connection(string path) => Source.Connections[path];
 
+	public int RegistrationsOf(string serial) =>
+		Devices.Calls.Count(call => call.Kind == DeviceProviderCallKind.Register && call.DeviceId == serial);
+
 	/// <summary>Key indices of the gen 2 image reports written so far, in order.</summary>
 	public IReadOnlyList<int> PaintedKeys(string path) =>
 		[.. Connection(path).Writes.Where(w => w.Kind == WriteKind.Output && w.Bytes[0] == 0x02 && w.Bytes[1] == 0x07).Select(w => (int)w.Bytes[2])];
@@ -694,4 +861,47 @@ internal sealed class Fixture : IAsyncDisposable
 		await _manager.DisposeAsync();
 		await Integration.DisposeAsync();
 	}
+}
+
+/// <summary>Refuses the first registrations the way Macro Deck refuses a call it cannot take right now.</summary>
+internal sealed class FlakyLayoutContext(ILayoutProviderContext inner, int failures) : ILayoutProviderContext
+{
+	private int _attempts;
+
+	public Task<LayoutRegistration> RegisterLayoutAsync(LayoutDescriptor layout, CancellationToken cancellationToken = default) =>
+		Interlocked.Increment(ref _attempts) <= failures
+			? Task.FromException<LayoutRegistration>(new InvalidOperationException("Macro Deck is still starting."))
+			: inner.RegisterLayoutAsync(layout, cancellationToken);
+
+	public Task UnregisterLayoutAsync(string layoutId, CancellationToken cancellationToken = default) =>
+		inner.UnregisterLayoutAsync(layoutId, cancellationToken);
+}
+
+/// <summary>Refuses the first device registrations, passes everything else through.</summary>
+internal sealed class FlakyDeviceContext(FakeDeviceProviderContext inner, int failures) : IDeviceProviderContext
+{
+	private int _attempts;
+
+	public int Attempts => Volatile.Read(ref _attempts);
+
+	public Task<DeviceRegistration> RegisterDeviceAsync(DeviceDescriptor device, CancellationToken cancellationToken = default) =>
+		Interlocked.Increment(ref _attempts) <= failures
+			? Task.FromException<DeviceRegistration>(new TimeoutException("Macro Deck did not answer."))
+			: inner.RegisterDeviceAsync(device, cancellationToken);
+
+	public Task UpdateDeviceAsync(DeviceDescriptor device, CancellationToken cancellationToken = default) =>
+		inner.UpdateDeviceAsync(device, cancellationToken);
+
+	public Task SetDevicePresenceAsync(string deviceId, DevicePresence presence, CancellationToken cancellationToken = default) =>
+		inner.SetDevicePresenceAsync(deviceId, presence, cancellationToken);
+
+	public Task UnregisterDeviceAsync(string deviceId, CancellationToken cancellationToken = default) =>
+		inner.UnregisterDeviceAsync(deviceId, cancellationToken);
+}
+
+internal sealed class FakeElgatoApp : IElgatoApp
+{
+	public bool Running { get; set; }
+
+	public bool IsRunning() => Running;
 }
