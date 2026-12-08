@@ -28,6 +28,7 @@ src/StreamDeckConnector/
   Hid/                            HID seam (IHidConnection, IHidDeviceSource); HidSharp types live only in HidSharpDeviceSource
   Localization/Strings.resx       default-culture strings; Strings.<tag>.resx per language
   Assets/icon.png                 the icon the manifest declares; contains the Macro Deck logo, not MIT
+store/                            store screenshots (01 is also in the README); not packaged, contain the Macro Deck logo
 tests/StreamDeckConnector.Tests/
   PluginIntegrationTests.cs       layouts, sessions, presses, issues, actions
   Devices/                        transport, protocol and diagnostics tests with a fake HID source

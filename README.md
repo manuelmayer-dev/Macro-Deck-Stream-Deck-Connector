@@ -7,6 +7,8 @@ every key exactly as it draws a button on any other client, and the plugin moves
 to the hardware and the key presses back. This is an independent community plugin. It is not made or
 endorsed by Elgato or Corsair, and it does not use or need the Elgato Stream Deck software.
 
+![A Stream Deck MK.2 showing a Macro Deck profile with clock, weather, CPU and action keys](store/01-plug-in.png)
+
 ## What it does
 
 - Plug in a Stream Deck and it shows up in Macro Deck's device settings. The first time, Macro Deck
@@ -160,8 +162,8 @@ To add a model, add it to `Devices/StreamDeckModels.cs` and a row to the table a
 MIT, see [LICENSE](LICENSE). Third-party components are listed in
 [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES).
 
-The plugin icon contains the Macro Deck logo. The logo is not covered by the MIT license and may only
-be used for Macro Deck.
+The plugin icon and the store screenshots in [store](store) contain the Macro Deck logo. The logo is
+not covered by the MIT license and may only be used for Macro Deck.
 
 Stream Deck is a trademark of Corsair Memory, Inc. The name is used here only to say which hardware
 the plugin works with.
