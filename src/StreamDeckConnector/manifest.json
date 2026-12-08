@@ -5,7 +5,7 @@
   "name": "Stream Deck Connector",
   "version": "1.0.0",
   "description": "Use an Elgato Stream Deck as a Macro Deck input device.",
-  "icon": "Assets/icon.svg",
+  "icon": "Assets/icon.png",
   "entrypoints": {
     "win-x64": {
       "executable": "runtimes/win-x64/StreamDeckConnector.dll",

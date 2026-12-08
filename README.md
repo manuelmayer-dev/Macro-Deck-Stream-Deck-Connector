@@ -160,5 +160,8 @@ To add a model, add it to `Devices/StreamDeckModels.cs` and a row to the table a
 MIT, see [LICENSE](LICENSE). Third-party components are listed in
 [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES).
 
+The plugin icon contains the Macro Deck logo. The logo is not covered by the MIT license and may only
+be used for Macro Deck.
+
 Stream Deck is a trademark of Corsair Memory, Inc. The name is used here only to say which hardware
 the plugin works with.
