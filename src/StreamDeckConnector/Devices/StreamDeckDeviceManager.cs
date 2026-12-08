@@ -17,6 +17,7 @@ namespace StreamDeckConnector.Devices;
 public sealed class StreamDeckDeviceManager : IAsyncDisposable
 {
 	private static readonly TimeSpan _openRetryInterval = TimeSpan.FromSeconds(5);
+	private static readonly TimeSpan _reopenAfterFailureDelay = TimeSpan.FromSeconds(1);
 
 	// Elgato Stream Decks whose product string might not say so, and that this plugin cannot drive.
 	private static readonly HashSet<int> _knownUnsupportedProductIds = [0x00AA];
@@ -34,6 +35,7 @@ public sealed class StreamDeckDeviceManager : IAsyncDisposable
 	private readonly HashSet<string> _ignoredPaths = [];
 	private ITimer? _retryTimer;
 	private object? _retryTimerToken;
+	private bool _reopenAfterFailure;
 	private int? _brightness;
 	private bool _enumerationFailing;
 	private bool _started;
@@ -156,6 +158,7 @@ public sealed class StreamDeckDeviceManager : IAsyncDisposable
 			var paths = all.Select(info => info.Path).ToHashSet(StringComparer.Ordinal);
 			lock (_stateLock)
 			{
+				_reopenAfterFailure = false;
 				foreach (var gone in _openFailing.Keys.Where(path => !paths.Contains(path)).ToList())
 				{
 					_openFailing.Remove(gone);
@@ -555,12 +558,13 @@ public sealed class StreamDeckDeviceManager : IAsyncDisposable
 		}
 	}
 
-	// One-shot and re-armed after each refresh, so it runs only while an open failure exists.
+	// One-shot and re-armed after each refresh, so it runs only while an open failure exists or a device
+	// failed while it stayed attached.
 	private void UpdateRetryTimer()
 	{
 		lock (_stateLock)
 		{
-			if (_disposed || _openFailing.Count == 0)
+			if (_disposed || (_openFailing.Count == 0 && !_reopenAfterFailure))
 			{
 				StopRetryTimer();
 				return;
@@ -573,7 +577,8 @@ public sealed class StreamDeckDeviceManager : IAsyncDisposable
 
 			var token = new object();
 			_retryTimerToken = token;
-			_retryTimer = _timeProvider.CreateTimer(OnRetryTimer, token, _openRetryInterval, Timeout.InfiniteTimeSpan);
+			var interval = _reopenAfterFailure ? _reopenAfterFailureDelay : _openRetryInterval;
+			_retryTimer = _timeProvider.CreateTimer(OnRetryTimer, token, interval, Timeout.InfiniteTimeSpan);
 		}
 	}
 
@@ -663,9 +668,14 @@ public sealed class StreamDeckDeviceManager : IAsyncDisposable
 			{
 				record.LastError = failure.Message;
 			}
+
+			// A deck that failed without being unplugged (after a system sleep, for example) raises no change
+			// notification, so it is looked for again rather than left dark until the next replug.
+			_reopenAfterFailure = true;
 		}
 
 		Raise(DeviceDisconnected, device);
+		UpdateRetryTimer();
 		// Disposal waits for the device threads and this runs on one of them.
 		_ = Task.Run(async () =>
 		{

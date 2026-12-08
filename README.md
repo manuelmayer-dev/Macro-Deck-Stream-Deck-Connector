@@ -9,14 +9,15 @@ endorsed by Elgato or Corsair, and it does not use or need the Elgato Stream Dec
 
 ## What it does
 
-- Every attached Stream Deck shows up in Macro Deck's device settings, where it gets a name and a
-  startup profile. Unplugging and replugging keeps it the same device.
+- Plug in a Stream Deck and it shows up in Macro Deck's device settings. The first time, Macro Deck
+  creates a profile with the deck's key grid and a few example widgets and assigns it, so the keys show
+  something right away. Unplugging and replugging keeps it the same device with the same profile.
 - Keys show what the profile holds: icons, animated icons, labels, borders, background colours,
   clocks, weather, music and any other widget Macro Deck can draw. Every key is slightly rounded, by
   a fixed amount that the profile's corner radius does not change.
 - A key press runs the widget's actions. Short press, long press and double tap are recognised by
   Macro Deck from the press and the release.
-- A Slider moves one step further on every press and wraps back to the start at the top.
+- A short press moves a Slider one step up, a long press one step down.
 - A profile that a Stream Deck uses is locked to the size of its key grid, and every widget on it is
   one key large: a widget cannot be stretched over several keys.
 - Screensavers and folder views are not offered for a Stream Deck, because separate key displays
@@ -27,10 +28,11 @@ are not supported.
 
 ## Requirements
 
-- Macro Deck 3.1.0-beta.5 or newer.
+- Macro Deck 3.1.0 or newer.
 - Windows x64, macOS arm64 or Linux x64.
 - The Elgato Stream Deck software must not be running while Macro Deck uses the device. Both
-  programs would draw on the same keys.
+  programs would draw on the same keys. The plugin notices when it runs and says so on its
+  integration page.
 
 ### Linux
 
@@ -86,11 +88,23 @@ integration page with a link to report it. Other Elgato products are ignored.
 
 ## Troubleshooting
 
-**The keys stay dark but presses work.** Macro Deck is too old to render key images. Update it.
+**The integration page says the Elgato Stream Deck app is using your Stream Deck.** Quit the Elgato
+Stream Deck app, including its icon in the menu bar or system tray, and turn off its start at login.
+Then press "Try again" on the issue: the plugin opens the decks again and paints every key, since the
+Elgato app may have left its own pictures on them.
 
-**The device does not appear.** Close the Elgato Stream Deck software. On Linux, add the udev rule
+**The keys stay dark but presses work.** The plugin registers the deck again on its own when Macro
+Deck sends it no key pictures. If the keys still stay dark, the integration page shows an issue: unplug
+the deck and plug it in again, and if that does not help, report it with the diagnostics.
+
+**A deck added with an older version of this plugin uses the wrong profile.** Choose its profile in
+Macro Deck's device settings. A deck that was registered without its layout got the first profile
+instead of one made for its key grid.
+
+**The device does not appear.** Make sure the Elgato Stream Deck software is closed. On Linux, add the udev rule
 above and replug. The integration page in Macro Deck shows an issue when the device is attached but
-cannot be opened, and the plugin tries again every few seconds.
+cannot be opened, and the plugin tries again every few seconds. A deck that stops answering while it
+stays plugged in, for example after the computer slept, is opened again on its own.
 
 **Pictures are rotated, mirrored or garbled, or keys are mapped to the wrong position.** This can
 happen on a model that was never tested. Please report it.
@@ -111,7 +125,9 @@ headers and key states, never the pictures themselves.
 ## Privacy
 
 The plugin talks to the USB device and to Macro Deck on the same computer. It opens no network
-connection, collects nothing and stores nothing.
+connection, collects nothing and stores nothing. To tell whether the Elgato Stream Deck app runs, it
+looks for a process with that app's name while a Stream Deck is attached; it reads nothing else about
+running programs.
 
 ## Development
 
@@ -143,6 +159,9 @@ To add a model, add it to `Devices/StreamDeckModels.cs` and a row to the table a
 
 MIT, see [LICENSE](LICENSE). Third-party components are listed in
 [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES).
+
+The plugin icon contains the Macro Deck logo. The logo is not covered by the MIT license and may only
+be used for Macro Deck.
 
 Stream Deck is a trademark of Corsair Memory, Inc. The name is used here only to say which hardware
 the plugin works with.

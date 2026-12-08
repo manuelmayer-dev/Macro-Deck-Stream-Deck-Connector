@@ -16,6 +16,18 @@ public static class HostCalls
 	public static Task<T> RetryAsync<T>(Func<Task<T>> call, CancellationToken cancellationToken = default) =>
 		RetryAsync(call, IsRetryable, _retryDelay, MaxAttempts, cancellationToken);
 
+	public static Task RetryAsync(Func<Task> call, CancellationToken cancellationToken = default) =>
+		RetryAsync(
+			async () =>
+			{
+				await call().ConfigureAwait(false);
+				return true;
+			},
+			IsRetryable,
+			_retryDelay,
+			MaxAttempts,
+			cancellationToken);
+
 	public static async Task<T> RetryAsync<T>(Func<Task<T>> call, Func<Exception, bool> isRetryable, TimeSpan delay, int maxAttempts = MaxAttempts, CancellationToken cancellationToken = default)
 	{
 		for (var attempt = 1; ; attempt++)
